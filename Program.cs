@@ -1,3 +1,5 @@
+using System.Net.Http.Json;
+using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -10,10 +12,7 @@ builder.Services.AddCors(options =>
     options.AddPolicy("AllowGame", policy =>
     {
         policy
-            .WithOrigins(
-                "http://localhost:8000",
-                "https://awana-bird.vercel.app"
-            )
+            .AllowAnyOrigin()
             .AllowAnyHeader()
             .AllowAnyMethod();
     });
@@ -34,12 +33,27 @@ using (var scope = app.Services.CreateScope())
     db.Database.EnsureCreated();
 }
 
+app.MapGet("/", () => Results.Ok("Awana Bird API is running"));
+
+app.MapGet("/api/debug/token", () =>
+{
+    var token = Environment.GetEnvironmentVariable("TELEGRAM_BOT_TOKEN");
+
+    return Results.Ok(new
+    {
+        configured = !string.IsNullOrWhiteSpace(token),
+        length = token?.Length ?? 0
+    });
+});
+
 app.MapGet("/api/avatar/{userId}", async (string userId) =>
 {
     var token = Environment.GetEnvironmentVariable("TELEGRAM_BOT_TOKEN");
 
     if (string.IsNullOrWhiteSpace(token))
+    {
         return Results.Problem("Telegram bot token is not configured.");
+    }
 
     using var http = new HttpClient();
 
@@ -49,12 +63,20 @@ app.MapGet("/api/avatar/{userId}", async (string userId) =>
     var photosResponse =
         await http.GetFromJsonAsync<TelegramPhotosResponse>(photosUrl);
 
-    if (photosResponse?.Result == null || photosResponse.Result.Total_Count == 0)
-        return Results.NotFound();
+    if (photosResponse?.Result == null || photosResponse.Result.TotalCount == 0)
+    {
+        return Results.NotFound("No Telegram profile photos found.");
+    }
 
     var photoSizes = photosResponse.Result.Photos[0];
+
+    if (photoSizes.Count == 0)
+    {
+        return Results.NotFound("No Telegram profile photo sizes found.");
+    }
+
     var largestPhoto = photoSizes[^1];
-    var fileId = largestPhoto.File_Id;
+    var fileId = largestPhoto.FileId;
 
     var fileUrl =
         $"https://api.telegram.org/bot{token}/getFile?file_id={fileId}";
@@ -62,16 +84,16 @@ app.MapGet("/api/avatar/{userId}", async (string userId) =>
     var fileResponse =
         await http.GetFromJsonAsync<TelegramFileResponse>(fileUrl);
 
-    if (fileResponse?.Result == null)
-        return Results.NotFound();
+    if (fileResponse?.Result == null || string.IsNullOrWhiteSpace(fileResponse.Result.FilePath))
+    {
+        return Results.NotFound("Telegram file path not found.");
+    }
 
     var avatarUrl =
-        $"https://api.telegram.org/file/bot{token}/{fileResponse.Result.File_Path}";
+        $"https://api.telegram.org/file/bot{token}/{fileResponse.Result.FilePath}";
 
     return Results.Ok(new { avatarUrl });
 });
-
-app.MapGet("/", () => Results.Ok("Awana Bird API is running"));
 
 app.MapGet("/api/deaths", async (AppDbContext db) =>
 {
@@ -108,6 +130,16 @@ app.MapPost("/api/deaths/record", async (DeathDto dto, AppDbContext db) =>
         existing.Y = dto.Y;
         existing.Distance = dto.Distance;
         existing.CreatedAt = DateTime.UtcNow;
+    }
+    else
+    {
+        existing.Name = dto.Name;
+        existing.Username = dto.Username;
+
+        if (!string.IsNullOrWhiteSpace(dto.AvatarUrl))
+        {
+            existing.AvatarUrl = dto.AvatarUrl;
+        }
     }
 
     await db.SaveChangesAsync();
@@ -154,10 +186,25 @@ public class DeathDto
     public double Distance { get; set; }
 }
 
+public record TelegramPhotosResponse(
+    [property: JsonPropertyName("ok")] bool Ok,
+    [property: JsonPropertyName("result")] TelegramPhotosResult? Result
+);
 
-public record TelegramPhotosResponse(bool Ok, TelegramPhotosResult? Result);
-public record TelegramPhotosResult(int Total_Count, List<List<TelegramPhotoSize>> Photos);
-public record TelegramPhotoSize(string File_Id);
+public record TelegramPhotosResult(
+    [property: JsonPropertyName("total_count")] int TotalCount,
+    [property: JsonPropertyName("photos")] List<List<TelegramPhotoSize>> Photos
+);
 
-public record TelegramFileResponse(bool Ok, TelegramFileResult? Result);
-public record TelegramFileResult(string File_Path);
+public record TelegramPhotoSize(
+    [property: JsonPropertyName("file_id")] string FileId
+);
+
+public record TelegramFileResponse(
+    [property: JsonPropertyName("ok")] bool Ok,
+    [property: JsonPropertyName("result")] TelegramFileResult? Result
+);
+
+public record TelegramFileResult(
+    [property: JsonPropertyName("file_path")] string FilePath
+);
