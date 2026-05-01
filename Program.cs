@@ -34,6 +34,43 @@ using (var scope = app.Services.CreateScope())
     db.Database.EnsureCreated();
 }
 
+app.MapGet("/api/avatar/{userId}", async (string userId) =>
+{
+    var token = Environment.GetEnvironmentVariable("TELEGRAM_BOT_TOKEN");
+
+    if (string.IsNullOrWhiteSpace(token))
+        return Results.Problem("Telegram bot token is not configured.");
+
+    using var http = new HttpClient();
+
+    var photosUrl =
+        $"https://api.telegram.org/bot{token}/getUserProfilePhotos?user_id={userId}&limit=1";
+
+    var photosResponse =
+        await http.GetFromJsonAsync<TelegramPhotosResponse>(photosUrl);
+
+    if (photosResponse?.Result == null || photosResponse.Result.Total_Count == 0)
+        return Results.NotFound();
+
+    var photoSizes = photosResponse.Result.Photos[0];
+    var largestPhoto = photoSizes[^1];
+    var fileId = largestPhoto.File_Id;
+
+    var fileUrl =
+        $"https://api.telegram.org/bot{token}/getFile?file_id={fileId}";
+
+    var fileResponse =
+        await http.GetFromJsonAsync<TelegramFileResponse>(fileUrl);
+
+    if (fileResponse?.Result == null)
+        return Results.NotFound();
+
+    var avatarUrl =
+        $"https://api.telegram.org/file/bot{token}/{fileResponse.Result.File_Path}";
+
+    return Results.Ok(new { avatarUrl });
+});
+
 app.MapGet("/", () => Results.Ok("Awana Bird API is running"));
 
 app.MapGet("/api/deaths", async (AppDbContext db) =>
@@ -116,3 +153,11 @@ public class DeathDto
     public double Y { get; set; }
     public double Distance { get; set; }
 }
+
+
+public record TelegramPhotosResponse(bool Ok, TelegramPhotosResult? Result);
+public record TelegramPhotosResult(int Total_Count, List<List<TelegramPhotoSize>> Photos);
+public record TelegramPhotoSize(string File_Id);
+
+public record TelegramFileResponse(bool Ok, TelegramFileResult? Result);
+public record TelegramFileResult(string File_Path);
