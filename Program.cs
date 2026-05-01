@@ -1,7 +1,9 @@
-using System.Collections.Generic;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
+
+var databaseDirectory = "/data";
+Directory.CreateDirectory(databaseDirectory);
 
 builder.Services.AddCors(options =>
 {
@@ -19,12 +21,20 @@ builder.Services.AddCors(options =>
 
 builder.Services.AddDbContext<AppDbContext>(options =>
 {
-    options.UseSqlite("Data Source=/data/awana-bird.db");
+    options.UseSqlite($"Data Source={databaseDirectory}/awana-bird.db");
 });
 
 var app = builder.Build();
 
 app.UseCors("AllowGame");
+
+using (var scope = app.Services.CreateScope())
+{
+    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    db.Database.EnsureCreated();
+}
+
+app.MapGet("/", () => Results.Ok("Awana Bird API is running"));
 
 app.MapGet("/api/deaths", async (AppDbContext db) =>
 {
@@ -67,12 +77,6 @@ app.MapPost("/api/deaths/record", async (DeathDto dto, AppDbContext db) =>
 
     return Results.Ok();
 });
-
-using (var scope = app.Services.CreateScope())
-{
-    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-    db.Database.EnsureCreated();
-}
 
 app.Run();
 
